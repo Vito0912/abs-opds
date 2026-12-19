@@ -16,8 +16,8 @@ import {
     proxyCoverToAudiobookshelf,
     proxyToAudiobookshelf
 } from './helpers/api.js'
-import { Library, LibraryItem } from './types/library.js'
-import type { ABSItem, ABSItemsResponse, ABSLibrariesResponse } from './types/abs.js'
+import { Library, LibraryItem, SeriesMembership } from './types/library.js'
+import type { ABSItem, ABSItemMetadata, ABSItemsResponse, ABSLibrariesResponse } from './types/abs.js'
 import { hash } from 'crypto'
 import { loadLocalizations } from './i18n/i18n.js'
 import { OPDS_CATEGORY_TYPES } from './types/opds.js'
@@ -195,6 +195,19 @@ const cachePruningInterval = setInterval(() => {
 }, 60 * 1000)
 cachePruningInterval.unref()
 
+function parseSeries(metadata: ABSItemMetadata): SeriesMembership[] {
+    if (metadata.series) {
+        return metadata.series.map(({ name, sequence }) => ({ name: name.trim(), sequence }))
+    }
+
+    return (
+        metadata.seriesName?.split(',').map((entry) => {
+            const [name, sequence] = entry.split('#')
+            return { name: name.trim(), sequence }
+        }) ?? []
+    )
+}
+
 const parseItems = (items: ABSItemsResponse): LibraryItem[] =>
     items.results
         .map((item: ABSItem) => ({
@@ -214,9 +227,7 @@ const parseItems = (items: ABSItemsResponse): LibraryItem[] =>
             narrators: item.media.metadata?.narratorName
                 ? item.media.metadata.narratorName.split(',').map((narrator: string) => ({ name: narrator }))
                 : [],
-            series: item.media.metadata?.seriesName
-                ? item.media.metadata?.seriesName.split(',').map((s: string) => s.replace(/#.*$/, '').trim()) || []
-                : [],
+            series: parseSeries(item.media.metadata),
             addedAt: item.addedAt,
             format: item.media.ebookFormat
         }))
@@ -269,8 +280,14 @@ async function ensureLibraryIsVisible(
     return false
 }
 
-const sortItemsByTitle = (items: LibraryItem[]): void => {
-    items.sort((a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }))
+function compareItemTitles(a: LibraryItem, b: LibraryItem): number {
+    return (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' })
+}
+
+function getSeriesIndex(item: LibraryItem, seriesName: string): number {
+    const sequence = item.series.find((series) => series.name.toLocaleLowerCase() === seriesName)?.sequence
+    const index = Number(sequence?.toString().trim() || undefined)
+    return Number.isFinite(index) ? index : Infinity
 }
 
 app.get('/opds', authenticateUser, async (req: Request, res: Response) => {
@@ -374,7 +391,14 @@ app.get('/opds/libraries/:libraryId', authenticateUser, async (req: Request, res
     })
 
     if (req.query.sort !== 'recent') {
-        sortItemsByTitle(parsedItems)
+        if (req.query.type === 'series' && typeof req.query.name === 'string') {
+            const seriesName = req.query.name.trim().toLocaleLowerCase()
+            parsedItems.sort(
+                (a, b) => getSeriesIndex(a, seriesName) - getSeriesIndex(b, seriesName) || compareItemTitles(a, b)
+            )
+        } else {
+            parsedItems.sort(compareItemTitles)
+        }
     }
 
     // Pagination
@@ -454,7 +478,7 @@ app.get('/opds/libraries/:libraryId/:type', authenticateUser, async (req: Reques
         }
         if (req.params.type === 'series') {
             item.series.forEach((series) => {
-                distinctType.add(series.trim())
+                distinctType.add(series.name)
             })
         }
     })

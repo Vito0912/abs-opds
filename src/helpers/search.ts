@@ -31,7 +31,7 @@ export function filterLibraryItems(items: LibraryItem[], search: LibrarySearch):
             }
 
             if (search.type === 'series') {
-                return containsInValues(item.series, query)
+                return item.series.some((series) => containsIgnoreCase(series.name, query))
             }
 
             return (
