@@ -18,8 +18,13 @@ export type LibraryItem = {
     genres: string[]
     tags: string[]
     format?: string
-    series: string[]
+    series: SeriesMembership[]
     addedAt: string
+}
+
+export type SeriesMembership = {
+    name: string
+    sequence?: string | number | null
 }
 
 export type Author = {

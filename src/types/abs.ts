@@ -11,6 +11,7 @@ export type ABSItemMetadata = {
     authorName?: string
     narratorName?: string
     seriesName?: string
+    series?: { name: string; sequence?: string | number | null }[]
 }
 
 export type ABSItem = {
